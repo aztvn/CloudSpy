@@ -15,7 +15,7 @@
 
 ## Overview
 
-CloudSpy is a Roblox Luau telemetry and runtime inspection utility built around a Cloudflare Logs-style dark interface. It intercepts HTTP requests, `loadstring` compile and execution flows, Remote diagnostics, and file operations while keeping inspection state isolated and configurable.
+CloudSpy is a Roblox Luau telemetry and runtime inspection utility built around a Logs-style dark interface. It intercepts HTTP requests, `loadstring` compile and execution flows, Remote diagnostics, and file operations while keeping inspection state isolated and configurable.
 
 ## Script Run
 
