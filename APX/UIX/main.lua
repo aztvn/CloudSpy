@@ -1,5 +1,4 @@
 --!strict
-
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -12,6 +11,9 @@ CloudSpyUI.__index = CloudSpyUI
 local STUDIO_HTTP_LOG_EVENT = "CloudSpyStudioHttpLog"
 local DEFAULT_CONFIG_PATH = "AZTConfig/CloudSpy.json"
 
+-- ============================================================================
+-- THEME (Cloudflare Logs Dark Palette)
+-- ============================================================================
 local Theme = {
     BgDeep = Color3.fromRGB(10, 10, 10),
     BgPanel = Color3.fromRGB(16, 16, 16),
@@ -37,7 +39,6 @@ local Theme = {
     Purple = Color3.fromRGB(168, 85, 247),
     Cyan = Color3.fromRGB(34, 211, 238),
 }
-CloudSpyUI.Theme = Theme
 
 local METHOD_COLORS: { [string]: Color3 } = {
     GET = Theme.Blue,
@@ -193,6 +194,28 @@ local function formatBytes(byteCount: number): string
     end
 end
 
+local LOG_PREVIEW_BYTES = 16 * 1024
+
+local function logPreview(text: string): string
+    if #text <= LOG_PREVIEW_BYTES then
+        return text
+    end
+
+    local lastByte = LOG_PREVIEW_BYTES
+    -- Keep a UTF-8 character whole when the preview ends inside its byte sequence.
+    while lastByte > 0 do
+        local nextByte = string.byte(text, lastByte + 1)
+        if nextByte < 128 or nextByte >= 192 then
+            break
+        end
+        lastByte -= 1
+    end
+    return string.sub(text, 1, lastByte) .. string.format(
+        "\n\n[Preview %s of %s. Use Copy for the full content.]",
+        formatBytes(lastByte), formatBytes(#text)
+    )
+end
+
 local function getTimestamp(): string
     local t = os.date("*t")
     local ms = math.floor((os.clock() % 1) * 1000)
@@ -315,7 +338,6 @@ function CloudSpyUI.new(options: SpyOptions?)
     self._logToggleControls = {} :: { [string]: (enabled: boolean) -> () }
     self._antiAfkToggleControl = nil :: ((enabled: boolean) -> ())?
     self._antiAfkCon = nil :: RBXScriptConnection?
-    self._onDestroy = nil :: ((spy: any) -> ())?
     self._graphElapsed = 0
     self._rowOrderCounter = 0
 
@@ -1782,7 +1804,7 @@ function CloudSpyUI:AddLog(config: LogConfig)
         Size = UDim2.new(1, 0, 0, 120),
         AutomaticSize = Enum.AutomaticSize.XY,
         BackgroundTransparency = 1,
-        Text = dataText ~= "" and dataText or codeText,
+        Text = logPreview(dataText ~= "" and dataText or codeText),
         TextColor3 = Theme.TextPrimary,
         Font = Enum.Font.Code,
         TextSize = 11,
@@ -1829,19 +1851,22 @@ function CloudSpyUI:AddLog(config: LogConfig)
     updateSearchHaystack()
 
     local tabButtons: { [string]: TextButton } = {}
+    local function activeViewText(): string
+        if rowHandle.ActiveTab == "Data" then
+            return rowHandle.Data ~= "" and rowHandle.Data or "-- Empty data --"
+        elseif rowHandle.ActiveTab == "Code" then
+            return rowHandle.Code ~= "" and rowHandle.Code or "-- No generated code --"
+        end
+        return formatMetadata(rowHandle.Metadata)
+    end
+
     local function setActiveTab(tabName: string)
         rowHandle.ActiveTab = tabName
         for name, btn in pairs(tabButtons) do
             btn.BackgroundColor3 = (name == tabName) and Theme.BgHover or Theme.BgSurface
             btn.TextColor3 = (name == tabName) and Theme.TextPrimary or Theme.TextSecondary
         end
-        if tabName == "Data" then
-            viewerBox.Text = rowHandle.Data ~= "" and rowHandle.Data or "-- Empty data --"
-        elseif tabName == "Code" then
-            viewerBox.Text = rowHandle.Code ~= "" and rowHandle.Code or "-- No generated code --"
-        else
-            viewerBox.Text = formatMetadata(rowHandle.Metadata)
-        end
+        viewerBox.Text = logPreview(activeViewText())
     end
 
     local function makeTab(name: string, label: string)
@@ -1900,7 +1925,7 @@ function CloudSpyUI:AddLog(config: LogConfig)
 
     -- Built-in Copy Active View button
     makeDrawerAction("Copy", Theme.Cyan, function(btn)
-        local ok = copyToClipboard(viewerBox.Text)
+        local ok = copyToClipboard(activeViewText())
         local prev = btn.Text
         btn.Text = ok and "  Copied!  " or "  No Clipboard  "
         task.delay(1.1, function()
@@ -1948,14 +1973,14 @@ function CloudSpyUI:AddLog(config: LogConfig)
         self.Data = newData
         updateSearchHaystack()
         if self.ActiveTab == "Data" then
-            viewerBox.Text = newData
+            viewerBox.Text = logPreview(newData)
         end
     end
 
     function rowHandle:SetCode(newCode: string)
         self.Code = newCode
         if self.ActiveTab == "Code" then
-            viewerBox.Text = newCode
+            viewerBox.Text = logPreview(newCode)
         end
     end
 
@@ -1975,7 +2000,7 @@ function CloudSpyUI:AddLog(config: LogConfig)
     function rowHandle:SetMetadata(newMeta: { [string]: any }?)
         self.Metadata = newMeta
         if self.ActiveTab == "Meta" then
-            viewerBox.Text = formatMetadata(newMeta)
+            viewerBox.Text = logPreview(formatMetadata(newMeta))
         end
     end
 
@@ -2215,10 +2240,10 @@ function CloudSpyUI:SetAntiAfkEnabled(enabled: boolean, skipSave: boolean?)
                     for _, c in pairs(conns) do
                         pcall(function()
                             c:Disable()
-                        end)
+                        end) -- supposed to "pause" it
                         pcall(function()
                             c:Disconnect()
-                        end)
+                        end) -- supposed to disconnect it
                     end
                 end
             end
@@ -2537,12 +2562,7 @@ function CloudSpyUI:Destroy()
         return
     end
     self.Destroyed = true
-    if type(self._onDestroy) == "function" then
-        pcall(self._onDestroy, self)
-    end
-    if type(self.StopHttpCapture) == "function" then
-        pcall(self.StopHttpCapture, self)
-    end
+    self:StopHttpCapture()
     if self._antiAfkCon then
         pcall(function()
             (self._antiAfkCon :: RBXScriptConnection):Disconnect()
